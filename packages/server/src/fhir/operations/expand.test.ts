@@ -1444,5 +1444,65 @@ describe('Expand', () => {
       .set('Authorization', 'Bearer ' + superAdminToken);
     expect(res.status).toBe(200);
     expect(res.body.expansion.contains[0].display).toStrictEqual('ClientApplication');
+
+
+    test('Intersection of valueSet and concepts', async () => {
+    // 1. Create a parent ValueSet with 3 codes
+    const parentUrl = 'http://example.com/parent-' + randomUUID();
+    await request(app)
+      .post('/fhir/R4/ValueSet')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'ValueSet',
+        url: parentUrl,
+        status: 'active',
+        compose: {
+          include: [
+            {
+              system: 'http://example.com/system',
+              concept: [{ code: 'A' }, { code: 'B' }, { code: 'C' }],
+            },
+          ],
+        },
+      });
+
+    // 2. Create a child ValueSet that includes parentUrl BUT only lists A and B
+    // Per FHIR spec, this is an intersection (AND)
+    const childUrl = 'http://example.com/child-' + randomUUID();
+    await request(app)
+      .post('/fhir/R4/ValueSet')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'ValueSet',
+        url: childUrl,
+        status: 'active',
+        compose: {
+          include: [
+            {
+              valueSet: [parentUrl],
+              system: 'http://example.com/system',
+              concept: [{ code: 'A' }, { code: 'B' }],
+            },
+          ],
+        },
+      });
+
+    const res = await request(app)
+      .get(`/fhir/R4/ValueSet/$expand?url=${encodeURIComponent(childUrl)}`)
+      .set('Authorization', 'Bearer ' + accessToken);
+
+    expect(res.status).toBe(200);
+    const contains = res.body.expansion.contains;
+
+    // ASSERTION: Should return 2 codes (A & B), not the full 3 from the parent
+    expect(contains).toHaveLength(2);
+    const codes = contains.map((c: any) => c.code);
+    expect(codes).toContain('A');
+    expect(codes).toContain('B');
+    expect(codes).not.toContain('C');
   });
 });
+
+
